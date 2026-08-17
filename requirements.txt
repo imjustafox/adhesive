@@ -12,8 +12,15 @@ asqlite ~= 2.0.0
 # for converting Signal stickers from WEBP to PNG
 Pillow ~= 11.3
 
-# telegram bot deps (pinned to prevent layer changes breaking the bot)
-Telethon == 1.24.0
+# telegram bot deps.
+# This used to be pinned to 1.24.0 to prevent layer changes breaking the bot, but that
+# pin left us on layer 133 (2021), which predates video stickers. The code no longer
+# depends on layer-specific StickerSet fields, so it's safe to track upstream again.
+Telethon ~= 1.44
+
+# signalstickers-client and semaphore-bot both cap this below 4, and the pre-3.0 API we
+# used to call is gone in 4 anyway. 3.5 is the oldest release with the API we use now.
+anyio >= 3.5, < 4
 
 # signal deps
 sqlcipher3 ~= 0.5.4

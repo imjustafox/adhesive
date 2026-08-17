@@ -11,6 +11,10 @@ api_hash = 'deadbeef'
 api_token = '1234:deadbea7cafe'
 # this shouldn't need to be changed
 session_name = 'anon'
+# Telegram requires every sticker pack to be owned by a user account (not a bot).
+# Packs converted from Signal are created under this username. It can be anyone,
+# but they must not be a bot, and the account must still exist.
+sticker_set_owner = 'lambdadotdance'
 
 [signal]
 # signal phone number that you have registered with signald

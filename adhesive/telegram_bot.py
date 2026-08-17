@@ -19,6 +19,7 @@ from .glue import (
 	convert_to_signal,
 	signal_pack_url,
 	propose_to_signalstickers_dot_org,
+	EXCEPTION_GROUPS,
 )
 from .bot import INTRO
 
@@ -28,6 +29,16 @@ logger.setLevel(logging.DEBUG)
 # these loggers are a bit too noisy for my liking
 for spammy_logger in 'telethon.client.downloads', 'telethon.client.uploads':
 	logging.getLogger(spammy_logger).setLevel(logging.WARNING)
+
+DEFAULT_SIGNALSTICKERS_BASEURL = 'https://api.signalstickers.org'
+
+# stickers.createStickerSet needs an owner for the new pack, and it can't be a bot.
+DEFAULT_STICKER_SET_OWNER = 'lambdadotdance'
+
+def signalstickers_api_token(config):
+	"""The config file documents this as signalstickers_api_token; older configs said _api_key."""
+	stickers_config = config['signal'].get('stickers', {})
+	return stickers_config.get('signalstickers_api_token') or stickers_config.get('signalstickers_api_key')
 
 # so that we can register them all in the correct order later (globals() is not guaranteed to be ordered)
 event_handlers = []
@@ -41,7 +52,9 @@ def register_event(*args, **kwargs):
 				await f(event)
 			except events.StopPropagation:
 				raise
-			except Exception as exc:
+			# anyio bundles concurrent task failures into an ExceptionGroup, which on anyio 3
+			# is a BaseException and would otherwise sail past this handler unreported.
+			except (Exception, *EXCEPTION_GROUPS) as exc:
 				ray_id = secrets.randbelow(2**64)
 				await event.reply(
 					'An internal error occurred while trying to run that command. '
@@ -96,7 +109,8 @@ async def maybe_enter_convo(event, is_link, response):
 	pack_id, pack_key = response[:2]
 	url = signal_pack_url(pack_id, pack_key)
 
-	if not event.client.config['signal'].get('stickers', {}).get('signalstickers_api_key'):
+	token = signalstickers_api_token(event.client.config)
+	if not token:
 		await event.reply(url, link_preview=False)
 		return
 
@@ -117,8 +131,8 @@ async def maybe_enter_convo(event, is_link, response):
 			return
 		else:
 			async with anyio.create_task_group() as tg:
-				await tg.spawn(begin_ev.answer)
-				await tg.spawn(partial(orig_msg.edit, buttons=None))
+				tg.start_soon(begin_ev.answer)
+				tg.start_soon(partial(orig_msg.edit, buttons=None))
 
 		# Animation is detected on signalstickers' back-end, so no need
 		# to store it
@@ -208,8 +222,8 @@ async def maybe_enter_convo(event, is_link, response):
 
 				meta['tags'] = user_msg.message.splitlines()
 				async with anyio.create_task_group() as tg:
-					await tg.spawn(user_msg.delete)
-					await tg.spawn(tags_edit_msg.delete)
+					tg.start_soon(user_msg.delete)
+					tg.start_soon(tags_edit_msg.delete)
 
 			elif button_ev.data[0] == ord(b'l'):
 				await answer(button_ev)
@@ -220,13 +234,15 @@ async def maybe_enter_convo(event, is_link, response):
 		status_code, data = await propose_to_signalstickers_dot_org(
 			event.client.http,
 			meta,
-			token=event.client.config['signal']['stickers']['signalstickers_api_key'],
-			signalstickers_baseurl=event.client.config['signal']['stickers']['signalstickers_baseurl']
+			token=token,
+			signalstickers_baseurl=event.client.config['signal']['stickers'].get(
+				'signalstickers_baseurl', DEFAULT_SIGNALSTICKERS_BASEURL,
+			),
 		)
 
 		async with anyio.create_task_group() as tg:
-			await tg.spawn(partial(draft_msg.edit, buttons=None))
-			await tg.spawn(processing_message.delete)
+			tg.start_soon(partial(draft_msg.edit, buttons=None))
+			tg.start_soon(processing_message.delete)
 
 		if status_code not in range(200, 300):
 			await event.reply(
@@ -266,9 +282,13 @@ def build_client(config, db, stickers_client):
 	signal_stickers_config = config['signal']['stickers']
 
 	client = TelegramClient(tg_config.get('session_name', 'adhesive'), tg_config['api_id'], tg_config['api_hash'])
+	# Converting a big pack means a lot of upload.getFile calls, so let Telethon ride out
+	# the short flood waits it hands us instead of bubbling them up as errors.
+	client.flood_sleep_threshold = 60
 	client.config = config
 	client.source_code_url = config['source_code_url']
 	client.stickers_client = stickers_client
+	client.sticker_set_owner = tg_config.get('sticker_set_owner', DEFAULT_STICKER_SET_OWNER)
 	client.db = db
 
 	for handler in event_handlers:

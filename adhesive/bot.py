@@ -3,6 +3,7 @@
 import anyio
 import asqlite
 import contextlib
+from pathlib import Path
 from .stickers_client import MultiStickersClient, CREATE_PACK_RL
 
 INTRO = """\
@@ -17,7 +18,8 @@ You can also just send me a sticker and I'll convert the pack that it's from.
 This bot is open-source software under the terms of the AGPLv3 license. You can find the source code at:
 """
 
-DB_SCHEMA_PATH = './schema.sql'
+# next to the package rather than relative to whatever directory the bot was started from
+DB_SCHEMA_PATH = Path(__file__).parent.parent / 'schema.sql'
 
 async def build_stickers_client(db, config):
 	if len(await db.fetchall("SELECT name FROM sqlite_master WHERE type='table'")) == 0:
@@ -36,10 +38,13 @@ async def build_stickers_client(db, config):
 
 	return MultiStickersClient(db, accounts.values())
 
-async def main():
+def load_config(path='config.toml'):
 	import qtoml as toml
-	with open('config.toml') as f:
-		config = toml.load(f)
+	with open(path) as f:
+		return toml.load(f)
+
+async def main():
+	config = load_config()
 
 	import logging
 	# shockingly, this is really how the docs want you doing it
@@ -67,9 +72,9 @@ async def main():
 			signal_client = build_signal_client(config, db, tg_client, stickers_client)
 
 		async with anyio.create_task_group() as tg:
-			await tg.spawn(run_telegram, tg_client)
+			tg.start_soon(run_telegram, tg_client)
 			if config['signal'].get('username'):
-				await tg.spawn(run_signal, signal_client)
+				tg.start_soon(run_signal, signal_client)
 
 if __name__ == '__main__':
 	with contextlib.suppress(KeyboardInterrupt):
